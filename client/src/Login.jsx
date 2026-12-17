@@ -36,7 +36,7 @@ function Login({ onLogin }) {
       setLoading(true);
 
       if (isRegister) {
-        const response = await axios.post(`${API}/users/register`, {
+        await axios.post(`${API}/users/register`, {
           name: name.trim(),
           email: email.trim(),
           password,

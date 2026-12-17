@@ -12,6 +12,7 @@ import vehicleRoutes from "./routes/vehicleRoutes.js";
 import deliveryRoutes from "./routes/deliveryRoutes.js";
 import Vehicle from "./models/Vehicle.js";
 import User from "./models/User.js";
+import Delivery from "./models/Delivery.js";
 
 dotenv.config();
 
@@ -20,6 +21,77 @@ const server = http.createServer(app);
 
 const CLIENT_URL =
   process.env.CLIENT_URL || "http://localhost:5173";
+
+const ACTIVE_DELIVERY_STATUSES = ["Assigned", "Picked Up", "In Transit"];
+
+const getSocketVehicleFilter = async (user) => {
+  if (user.role === "admin") {
+    return {};
+  }
+
+  if (user.role !== "driver") {
+    throw new Error("User role is not authorized for vehicle locations.");
+  }
+
+  const deliveryVehicles = await Delivery.distinct("vehicle", {
+    driver: user._id,
+    status: { $in: ACTIVE_DELIVERY_STATUSES },
+  });
+
+  return {
+    $or: [
+      { assignedDriver: user._id },
+      { _id: { $in: deliveryVehicles } },
+    ],
+  };
+};
+
+const getAuthorizedSocketUser = async (socket) => {
+  const user = await User.findById(socket.data.userId).select("-password");
+
+  if (!user || !user.isActive || !["admin", "driver"].includes(user.role)) {
+    socket.disconnect(true);
+    return null;
+  }
+
+  socket.data.user = user;
+  await socket.join(`user:${user._id}`);
+
+  return user;
+};
+
+const emitLocationUpdateToAuthorizedUsers = async (vehicle, locationUpdate) => {
+  const activeDeliveryDrivers = await Delivery.distinct("driver", {
+    vehicle: vehicle._id,
+    status: { $in: ACTIVE_DELIVERY_STATUSES },
+  });
+  const eligibleDriverIds = new Set(
+    [
+      vehicle.assignedDriver?.toString(),
+      ...activeDeliveryDrivers.map((driverId) => driverId.toString()),
+    ].filter(Boolean)
+  );
+  const admins = await User.find({ role: "admin", isActive: true }).select("_id");
+  const recipientIds = new Set([
+    ...eligibleDriverIds,
+    ...admins.map((admin) => admin._id.toString()),
+  ]);
+
+  for (const recipientId of recipientIds) {
+    const recipientSockets = await io.in(`user:${recipientId}`).fetchSockets();
+
+    for (const recipientSocket of recipientSockets) {
+      const user = await getAuthorizedSocketUser(recipientSocket);
+
+      if (
+        user &&
+        (user.role === "admin" || eligibleDriverIds.has(user._id.toString()))
+      ) {
+        recipientSocket.emit("vehicle:location:updated", locationUpdate);
+      }
+    }
+  }
+};
 
 app.use(
   cors({
@@ -66,6 +138,11 @@ io.use(async (socket, next) => {
       return next(new Error("User not found or account is inactive."));
     }
 
+    if (!["admin", "driver"].includes(user.role)) {
+      return next(new Error("User role is not authorized."));
+    }
+
+    socket.data.userId = user._id.toString();
     socket.data.user = user;
 
     next();
@@ -97,16 +174,29 @@ app.get("/api/health", (req, res) => {
 
 // Authenticated Socket.IO connections
 io.on("connection", async (socket) => {
+  let user;
+
+  try {
+    user = await getAuthorizedSocketUser(socket);
+  } catch (error) {
+    console.error("Unable to revalidate socket user:", error.message);
+    socket.disconnect(true);
+    return;
+  }
+
+  if (!user) return;
+
   console.log(
     "Authenticated client connected:",
     socket.id,
     "User:",
-    socket.data.user.name
+    user.name
   );
 
   try {
+    const vehicleFilter = await getSocketVehicleFilter(user);
     const vehicles = await Vehicle.find(
-      {},
+      vehicleFilter,
       "registrationNumber vehicleName currentLocation status"
     );
 
@@ -121,6 +211,10 @@ io.on("connection", async (socket) => {
   // Receive vehicle location updates
   socket.on("vehicle:location:update", async (data) => {
     try {
+      const user = await getAuthorizedSocketUser(socket);
+
+      if (!user) return;
+
       const { vehicleId, latitude, longitude } = data || {};
 
       if (
@@ -141,8 +235,11 @@ io.on("connection", async (socket) => {
         return;
       }
 
-      const vehicle = await Vehicle.findByIdAndUpdate(
-        vehicleId,
+      const isAdmin = user.role === "admin";
+      const accessFilter = await getSocketVehicleFilter(user);
+      accessFilter._id = vehicleId;
+      const vehicle = await Vehicle.findOneAndUpdate(
+        accessFilter,
         {
           $set: {
             "currentLocation.latitude": latitude,
@@ -154,8 +251,15 @@ io.on("connection", async (socket) => {
           runValidators: true,
         }
       ).select(
-        "registrationNumber vehicleName currentLocation status"
+        "registrationNumber vehicleName currentLocation status assignedDriver"
       );
+
+      if (!vehicle && !isAdmin) {
+        socket.emit("vehicle:location:error", {
+          message: "You can only update locations for vehicles assigned to you.",
+        });
+        return;
+      }
 
       if (!vehicle) {
         socket.emit("vehicle:location:error", {
@@ -172,8 +276,7 @@ io.on("connection", async (socket) => {
         status: vehicle.status,
       };
 
-      // Broadcast updated location to connected clients
-      io.emit("vehicle:location:updated", locationUpdate);
+      await emitLocationUpdateToAuthorizedUsers(vehicle, locationUpdate);
 
       console.log(
         `Location updated: ${vehicle.registrationNumber}`,

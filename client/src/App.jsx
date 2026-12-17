@@ -1,5 +1,5 @@
 
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import axios from "axios";
 import { io } from "socket.io-client";
 import {
@@ -46,6 +46,12 @@ const DELIVERY_STATUSES = [
   "Cancelled",
 ];
 
+const DRIVER_DELIVERY_TRANSITIONS = {
+  Assigned: "Picked Up",
+  "Picked Up": "In Transit",
+  "In Transit": "Delivered",
+};
+
 const emptyVehicleForm = {
   registrationNumber: "",
   vehicleName: "",
@@ -63,6 +69,13 @@ const emptyDeliveryForm = {
   scheduledDate: "",
   driver: "",
   vehicle: "",
+};
+
+const emptyDriverForm = {
+  name: "",
+  email: "",
+  phone: "",
+  password: "",
 };
 
 const vehicleIcon = L.divIcon({
@@ -98,15 +111,23 @@ function App() {
       return null;
     }
   });
+  const [roleVerified, setRoleVerified] = useState(() => !authToken);
+  const isAdmin = Boolean(
+    authToken && roleVerified && currentUser?.role === "admin"
+  );
 
   // Main application states
   const [vehicles, setVehicles] = useState([]);
   const [deliveries, setDeliveries] = useState([]);
   const [drivers, setDrivers] = useState([]);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(authToken && currentUser));
   const [driverLoading, setDriverLoading] = useState(false);
   const [driverError, setDriverError] = useState("");
+  const [driverMessage, setDriverMessage] = useState("");
+  const [showDriverForm, setShowDriverForm] = useState(false);
+  const [savingDriver, setSavingDriver] = useState(false);
+  const [driverForm, setDriverForm] = useState(emptyDriverForm);
   const [error, setError] = useState("");
 
   const [activePage, setActivePage] = useState("Dashboard");
@@ -149,15 +170,15 @@ function App() {
     localStorage.setItem("fleetflow_token", token);
     localStorage.setItem("fleetflow_user", JSON.stringify(user));
 
-    axios.defaults.headers.common.Authorization = `Bearer ${token}`;
-
     setAuthToken(token);
     setCurrentUser(user);
+    setRoleVerified(true);
+    setLoading(true);
     setActivePage("Dashboard");
   };
 
   // Logout handler
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     if (socketRef.current) {
       socketRef.current.disconnect();
       socketRef.current = null;
@@ -166,14 +187,18 @@ function App() {
     localStorage.removeItem("fleetflow_token");
     localStorage.removeItem("fleetflow_user");
 
-    delete axios.defaults.headers.common.Authorization;
-
     setAuthToken("");
     setCurrentUser(null);
+    setRoleVerified(false);
+    setLoading(false);
 
     setVehicles([]);
     setDeliveries([]);
     setDrivers([]);
+    setDriverForm(emptyDriverForm);
+    setShowDriverForm(false);
+    setDriverMessage("");
+    setDriverError("");
     setTrackingVehicles([]);
 
     setSocketConnected(false);
@@ -185,17 +210,20 @@ function App() {
 
     setVehicleForm(emptyVehicleForm);
     setDeliveryForm(emptyDeliveryForm);
-  };
+  }, []);
+
+  const requestFleetData = useCallback(() =>
+    Promise.all([
+      axios.get(`${API}/vehicles`),
+      axios.get(`${API}/deliveries`),
+    ]), []);
 
   // Fetch vehicles and deliveries
   const fetchData = async () => {
     try {
       setError("");
 
-      const [vehicleResponse, deliveryResponse] = await Promise.all([
-        axios.get(`${API}/vehicles`),
-        axios.get(`${API}/deliveries`),
-      ]);
+      const [vehicleResponse, deliveryResponse] = await requestFleetData();
 
       setVehicles(vehicleResponse.data.vehicles || []);
       setDeliveries(deliveryResponse.data.deliveries || []);
@@ -240,32 +268,124 @@ function App() {
     }
   };
 
-  // Configure authentication and load data
-  useEffect(() => {
-    if (!authToken || !currentUser) {
-      delete axios.defaults.headers.common.Authorization;
-      setLoading(false);
+  const handleDriverInput = (e) => {
+    const { name, value } = e.target;
+
+    setDriverForm((previous) => ({
+      ...previous,
+      [name]: value,
+    }));
+  };
+
+  const handleAddDriver = async (e) => {
+    e.preventDefault();
+    setDriverMessage("");
+    setDriverError("");
+
+    if (
+      !driverForm.name.trim() ||
+      !driverForm.email.trim() ||
+      !driverForm.password
+    ) {
+      setDriverError("Name, email, and password are required.");
       return;
     }
 
-    axios.defaults.headers.common.Authorization = `Bearer ${authToken}`;
-
-    setLoading(true);
-    fetchData();
-  }, [authToken, currentUser]);
-
-  // Load drivers on relevant pages
-  useEffect(() => {
-    if (!authToken || !currentUser) return;
-
-    if (
-      activePage === "Drivers" ||
-      activePage === "Vehicles" ||
-      activePage === "Deliveries"
-    ) {
-      fetchDrivers();
+    if (driverForm.password.length < 6) {
+      setDriverError("Password must be at least 6 characters.");
+      return;
     }
-  }, [activePage, authToken, currentUser]);
+
+    try {
+      setSavingDriver(true);
+      const response = await axios.post(`${API}/users/register`, {
+        name: driverForm.name.trim(),
+        email: driverForm.email.trim(),
+        phone: driverForm.phone.trim(),
+        password: driverForm.password,
+      });
+
+      setDriverMessage(
+        response.data.message || "Driver account created successfully."
+      );
+      setDriverForm(emptyDriverForm);
+      setShowDriverForm(false);
+      await fetchDrivers();
+    } catch (err) {
+      setDriverError(
+        err.response?.data?.message ||
+        "Unable to create driver account. Please try again."
+      );
+    } finally {
+      setSavingDriver(false);
+    }
+  };
+
+  // Configure authentication and load initial data
+  useEffect(() => {
+    const interceptorId = axios.interceptors.request.use((config) => {
+      if (authToken) {
+        config.headers.Authorization = `Bearer ${authToken}`;
+      }
+
+      return config;
+    });
+
+    return () => {
+      axios.interceptors.request.eject(interceptorId);
+    };
+  }, [authToken]);
+
+  useEffect(() => {
+    if (!authToken) return;
+
+    let active = true;
+
+    const loadInitialData = async () => {
+      try {
+        const userResponse = await axios.get(`${API}/users/me`);
+
+        if (!active) return;
+
+        const verifiedUser = userResponse.data.user;
+        setCurrentUser(verifiedUser);
+        setRoleVerified(true);
+        localStorage.setItem("fleetflow_user", JSON.stringify(verifiedUser));
+
+        const [vehicleResponse, deliveryResponse] = await requestFleetData();
+
+        if (!active) return;
+
+        setError("");
+        setVehicles(vehicleResponse.data.vehicles || []);
+        setDeliveries(deliveryResponse.data.deliveries || []);
+      } catch (err) {
+        if (!active) return;
+
+        console.error("API error:", err);
+
+        if (err.response?.status === 401) {
+          handleLogout();
+          return;
+        }
+
+        setRoleVerified(false);
+        setError(
+          "Unable to load data. Please check whether the backend is running."
+        );
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+
+    loadInitialData();
+
+    return () => {
+      active = false;
+    };
+  }, [authToken, handleLogout, requestFleetData]);
 
   // Socket.IO connection with JWT authentication
   useEffect(() => {
@@ -601,6 +721,7 @@ function App() {
     setDeliveryForm((previous) => ({
       ...previous,
       [name]: value,
+      ...(name === "driver" ? { vehicle: "" } : {}),
     }));
   };
 
@@ -714,7 +835,7 @@ function App() {
     { name: "Deliveries", icon: Package },
     { name: "Live Tracking", icon: MapPin },
     { name: "Drivers", icon: Users },
-  ];
+  ].filter((item) => isAdmin || item.name !== "Drivers");
 
   const stats = [
     {
@@ -784,6 +905,12 @@ function App() {
                 }`}
                 onClick={() => {
                   setActivePage(item.name);
+                  if (
+                    isAdmin &&
+                    ["Drivers", "Vehicles", "Deliveries"].includes(item.name)
+                  ) {
+                    fetchDrivers();
+                  }
                   setVehicleMessage("");
                   setVehicleError("");
                   setDeliveryMessage("");
@@ -799,13 +926,15 @@ function App() {
         </nav>
 
         <div className="sidebar-bottom">
-          <button
-            className="nav-item"
-            onClick={() => setActivePage("Settings")}
-          >
-            <Settings size={20} />
-            {sidebarOpen && <span>Settings</span>}
-          </button>
+          {isAdmin && (
+            <button
+              className="nav-item"
+              onClick={() => setActivePage("Settings")}
+            >
+              <Settings size={20} />
+              {sidebarOpen && <span>Settings</span>}
+            </button>
+          )}
 
           {sidebarOpen && (
             <div className="profile">
@@ -842,9 +971,8 @@ function App() {
                 fetchData();
 
                 if (
-                  activePage === "Drivers" ||
-                  activePage === "Vehicles" ||
-                  activePage === "Deliveries"
+                  isAdmin &&
+                  ["Drivers", "Vehicles", "Deliveries"].includes(activePage)
                 ) {
                   fetchDrivers();
                 }
@@ -991,7 +1119,11 @@ function App() {
               <div className="panel-heading">
                 <div>
                   <h3>Fleet Vehicles</h3>
-                  <p>Vehicles registered in the system</p>
+                  <p>
+                    {isAdmin
+                      ? "Vehicles registered in the system"
+                      : "Vehicles assigned to you"}
+                  </p>
                 </div>
                 <Truck size={21} />
               </div>
@@ -1009,7 +1141,7 @@ function App() {
                         <th>Vehicle Name</th>
                         <th>Type</th>
                         <th>Capacity</th>
-                        <th>Assigned Driver</th>
+                        {isAdmin && <th>Assigned Driver</th>}
                         <th>Status</th>
                       </tr>
                     </thead>
@@ -1020,7 +1152,9 @@ function App() {
                           <td>{vehicle.vehicleName}</td>
                           <td>{vehicle.vehicleType}</td>
                           <td>{vehicle.capacity}</td>
-                          <td>{vehicle.assignedDriver?.name || "Not Assigned"}</td>
+                          {isAdmin && (
+                            <td>{vehicle.assignedDriver?.name || "Not Assigned"}</td>
+                          )}
                           <td>
                             <span className={`status ${getStatusClass(vehicle.status)}`}>
                               {vehicle.status}
@@ -1041,35 +1175,41 @@ function App() {
           <div className="dashboard">
             <section className="welcome-section">
               <div>
-                <h2>Vehicle Management</h2>
-                <p>Register, view and manage your fleet vehicles.</p>
+                <h2>{isAdmin ? "Vehicle Management" : "Your Vehicles"}</h2>
+                <p>
+                  {isAdmin
+                    ? "Register, view and manage your fleet vehicles."
+                    : "View vehicles assigned to you and your active deliveries."}
+                </p>
               </div>
 
-              <button
-                className="refresh-button"
-                onClick={() => {
-                  if (showVehicleForm) {
-                    handleCloseVehicleForm();
-                  } else {
-                    setEditingVehicleId(null);
-                    setVehicleForm(emptyVehicleForm);
-                    setShowVehicleForm(true);
-                    fetchDrivers();
-                  }
+              {isAdmin && (
+                <button
+                  className="refresh-button"
+                  onClick={() => {
+                    if (showVehicleForm) {
+                      handleCloseVehicleForm();
+                    } else {
+                      setEditingVehicleId(null);
+                      setVehicleForm(emptyVehicleForm);
+                      setShowVehicleForm(true);
+                      fetchDrivers();
+                    }
 
-                  setVehicleMessage("");
-                  setVehicleError("");
-                }}
-              >
-                {showVehicleForm ? <X size={17} /> : <Plus size={17} />}
-                {showVehicleForm ? "Close Form" : "Add Vehicle"}
-              </button>
+                    setVehicleMessage("");
+                    setVehicleError("");
+                  }}
+                >
+                  {showVehicleForm ? <X size={17} /> : <Plus size={17} />}
+                  {showVehicleForm ? "Close Form" : "Add Vehicle"}
+                </button>
+              )}
             </section>
 
             {vehicleMessage && <div className="success-message">{vehicleMessage}</div>}
             {vehicleError && <div className="error-message">{vehicleError}</div>}
 
-            {showVehicleForm && (
+            {isAdmin && showVehicleForm && (
               <section className="panel vehicle-form-panel">
                 <div className="panel-heading">
                   <div>
@@ -1203,8 +1343,12 @@ function App() {
             <section className="panel vehicle-panel">
               <div className="panel-heading">
                 <div>
-                  <h3>Registered Vehicles</h3>
-                  <p>{vehicles.length} vehicle(s) registered in your fleet.</p>
+                  <h3>{isAdmin ? "Registered Vehicles" : "Assigned Vehicles"}</h3>
+                  <p>
+                    {isAdmin
+                      ? `${vehicles.length} vehicle(s) registered in your fleet.`
+                      : `${vehicles.length} vehicle(s) assigned to you or your active deliveries.`}
+                  </p>
                 </div>
                 <Truck size={22} />
               </div>
@@ -1222,9 +1366,9 @@ function App() {
                         <th>Vehicle Name</th>
                         <th>Type</th>
                         <th>Capacity</th>
-                        <th>Assigned Driver</th>
+                        {isAdmin && <th>Assigned Driver</th>}
                         <th>Status</th>
-                        <th>Action</th>
+                        {isAdmin && <th>Action</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -1234,33 +1378,37 @@ function App() {
                           <td>{vehicle.vehicleName}</td>
                           <td>{vehicle.vehicleType}</td>
                           <td>{vehicle.capacity}</td>
-                          <td>{vehicle.assignedDriver?.name || "Not Assigned"}</td>
+                          {isAdmin && (
+                            <td>{vehicle.assignedDriver?.name || "Not Assigned"}</td>
+                          )}
                           <td>
                             <span className={`status ${getStatusClass(vehicle.status)}`}>
                               {vehicle.status}
                             </span>
                           </td>
-                          <td>
-                            <div className="vehicle-actions">
-                              <button
-                                className="refresh-button"
-                                title="Edit vehicle and assign driver"
-                                onClick={() => handleEditVehicle(vehicle)}
-                              >
-                                Edit
-                              </button>
+                          {isAdmin && (
+                            <td>
+                              <div className="vehicle-actions">
+                                <button
+                                  className="refresh-button"
+                                  title="Edit vehicle and assign driver"
+                                  onClick={() => handleEditVehicle(vehicle)}
+                                >
+                                  Edit
+                                </button>
 
-                              <button
-                                className="delete-button"
-                                title="Delete vehicle"
-                                onClick={() => handleDeleteVehicle(vehicle._id)}
-                                disabled={deletingVehicle === vehicle._id}
-                              >
-                                <Trash2 size={17} />
-                                {deletingVehicle === vehicle._id ? "Deleting..." : "Delete"}
-                              </button>
-                            </div>
-                          </td>
+                                <button
+                                  className="delete-button"
+                                  title="Delete vehicle"
+                                  onClick={() => handleDeleteVehicle(vehicle._id)}
+                                  disabled={deletingVehicle === vehicle._id}
+                                >
+                                  <Trash2 size={17} />
+                                  {deletingVehicle === vehicle._id ? "Deleting..." : "Delete"}
+                                </button>
+                              </div>
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -1280,28 +1428,30 @@ function App() {
                 <p>Create deliveries, assign drivers and vehicles, and update delivery progress.</p>
               </div>
 
-              <button
-                className="refresh-button"
-                onClick={() => {
-                  setShowDeliveryForm(!showDeliveryForm);
-                  setDeliveryMessage("");
-                  setDeliveryError("");
+              {isAdmin && (
+                <button
+                  className="refresh-button"
+                  onClick={() => {
+                    setShowDeliveryForm(!showDeliveryForm);
+                    setDeliveryMessage("");
+                    setDeliveryError("");
 
-                  if (!showDeliveryForm) {
-                    fetchDrivers();
-                    fetchData();
-                  }
-                }}
-              >
-                {showDeliveryForm ? <X size={17} /> : <Plus size={17} />}
-                {showDeliveryForm ? "Close Form" : "Add Delivery"}
-              </button>
+                    if (!showDeliveryForm) {
+                      fetchDrivers();
+                      fetchData();
+                    }
+                  }}
+                >
+                  {showDeliveryForm ? <X size={17} /> : <Plus size={17} />}
+                  {showDeliveryForm ? "Close Form" : "Create Delivery"}
+                </button>
+              )}
             </section>
 
             {deliveryMessage && <div className="success-message">{deliveryMessage}</div>}
             {deliveryError && <div className="error-message">{deliveryError}</div>}
 
-            {showDeliveryForm && (
+            {isAdmin && showDeliveryForm && (
               <section className="panel vehicle-form-panel">
                 <div className="panel-heading">
                   <div>
@@ -1431,7 +1581,16 @@ function App() {
                       <option value="">Choose an available vehicle</option>
 
                       {vehicles
-                        .filter((vehicle) => vehicle.status === "Available")
+                        .filter((vehicle) => {
+                          const assignedDriverId =
+                            vehicle.assignedDriver?._id ?? vehicle.assignedDriver;
+
+                          return (
+                            vehicle.status === "Available" &&
+                            (!assignedDriverId ||
+                              String(assignedDriverId) === deliveryForm.driver)
+                          );
+                        })
                         .map((vehicle) => (
                           <option key={vehicle._id} value={vehicle._id}>
                             {vehicle.vehicleName} - {vehicle.registrationNumber}
@@ -1477,7 +1636,7 @@ function App() {
             <section className="panel vehicle-panel">
               <div className="panel-heading">
                 <div>
-                  <h3>All Deliveries</h3>
+                  <h3>{isAdmin ? "All Deliveries" : "Your Deliveries"}</h3>
                   <p>{deliveries.length} delivery record(s) found.</p>
                 </div>
                 <Package size={22} />
@@ -1486,7 +1645,11 @@ function App() {
               {loading ? (
                 <p className="empty-state">Loading deliveries...</p>
               ) : deliveries.length === 0 ? (
-                <p className="empty-state">No deliveries found. Click Add Delivery to create one.</p>
+                <p className="empty-state">
+                  {isAdmin
+                    ? "No deliveries found. Click Add Delivery to create one."
+                    : "No deliveries are currently assigned to you."}
+                </p>
               ) : (
                 <div className="table-wrapper">
                   <table>
@@ -1535,7 +1698,13 @@ function App() {
                               }
                               aria-label={`Update status for ${delivery.trackingNumber}`}
                             >
-                              {DELIVERY_STATUSES.map((status) => (
+                              {(isAdmin
+                                ? DELIVERY_STATUSES
+                                : [
+                                    delivery.status,
+                                    DRIVER_DELIVERY_TRANSITIONS[delivery.status],
+                                  ].filter(Boolean)
+                              ).map((status) => (
                                 <option key={status} value={status}>
                                   {status}
                                 </option>
@@ -1736,13 +1905,30 @@ function App() {
         )}
 
         {/* DRIVERS */}
-        {activePage === "Drivers" && (
+        {isAdmin && activePage === "Drivers" && (
           <div className="dashboard">
             <section className="welcome-section">
               <div>
                 <h2>Driver Management</h2>
                 <p>View registered drivers and their contact information.</p>
               </div>
+
+              <button
+                className="refresh-button"
+                onClick={() => {
+                  if (showDriverForm) {
+                    setShowDriverForm(false);
+                    setDriverForm(emptyDriverForm);
+                  } else {
+                    setShowDriverForm(true);
+                  }
+                  setDriverMessage("");
+                  setDriverError("");
+                }}
+              >
+                {showDriverForm ? <X size={17} /> : <Plus size={17} />}
+                {showDriverForm ? "Cancel" : "Add Driver"}
+              </button>
 
               <button
                 className="refresh-button"
@@ -1753,6 +1939,87 @@ function App() {
                 {driverLoading ? "Refreshing..." : "Refresh Drivers"}
               </button>
             </section>
+
+            {driverMessage && (
+              <div className="success-message">{driverMessage}</div>
+            )}
+
+            {showDriverForm && (
+              <section className="panel vehicle-form-panel">
+                <div className="panel-heading">
+                  <div>
+                    <h3>Create Driver Account</h3>
+                    <p>
+                      Enter the driver&apos;s details and set an initial password.
+                    </p>
+                  </div>
+                  <Users size={22} />
+                </div>
+
+                <form onSubmit={handleAddDriver} className="vehicle-form">
+                  <div className="form-group">
+                    <label htmlFor="newDriverName">Full Name</label>
+                    <input
+                      id="newDriverName"
+                      name="name"
+                      type="text"
+                      value={driverForm.name}
+                      onChange={handleDriverInput}
+                      autoComplete="name"
+                      required
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label htmlFor="newDriverEmail">Email Address</label>
+                    <input
+                      id="newDriverEmail"
+                      name="email"
+                      type="email"
+                      value={driverForm.email}
+                      onChange={handleDriverInput}
+                      autoComplete="email"
+                      required
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label htmlFor="newDriverPhone">Phone Number</label>
+                    <input
+                      id="newDriverPhone"
+                      name="phone"
+                      type="tel"
+                      value={driverForm.phone}
+                      onChange={handleDriverInput}
+                      autoComplete="tel"
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label htmlFor="newDriverPassword">Initial Password</label>
+                    <input
+                      id="newDriverPassword"
+                      name="password"
+                      type="password"
+                      value={driverForm.password}
+                      onChange={handleDriverInput}
+                      autoComplete="new-password"
+                      minLength={6}
+                      required
+                    />
+                  </div>
+
+                  <button
+                    className="refresh-button submit-vehicle-button"
+                    type="submit"
+                    disabled={savingDriver}
+                  >
+                    <Plus size={17} />
+                    {savingDriver ? "Creating..." : "Create Driver"}
+                  </button>
+                </form>
+              </section>
+            )}
 
             <section className="stats-grid">
               <div className="stat-card">

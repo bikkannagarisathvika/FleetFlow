@@ -2,8 +2,10 @@
 import express from "express";
 import mongoose from "mongoose";
 import Vehicle from "../models/Vehicle.js";
+import Delivery from "../models/Delivery.js";
 import User from "../models/User.js";
 import authMiddleware from "../middleware/authMiddleware.js";
+import requireRole from "../middleware/requireRole.js";
 
 const router = express.Router();
 
@@ -30,8 +32,29 @@ async function validateDriver(driverId) {
 // GET ALL VEHICLES
 router.get("/", async (req, res) => {
   try {
-    const vehicles = await Vehicle.find()
-      .populate("assignedDriver", "name email phone");
+    const filter = {};
+
+    if (req.user.role === "driver") {
+      const activeDeliveryVehicles = await Delivery.distinct("vehicle", {
+        driver: req.user._id,
+        status: { $in: ["Assigned", "Picked Up", "In Transit"] },
+      });
+
+      filter.$or = [
+        { assignedDriver: req.user._id },
+        { _id: { $in: activeDeliveryVehicles } },
+      ];
+    }
+
+    const vehicleQuery = Vehicle.find(filter);
+
+    if (req.user.role === "admin") {
+      vehicleQuery.populate("assignedDriver", "name email phone");
+    } else {
+      vehicleQuery.select("-assignedDriver");
+    }
+
+    const vehicles = await vehicleQuery;
 
     res.status(200).json({
       success: true,
@@ -49,7 +72,7 @@ router.get("/", async (req, res) => {
 });
 
 // ADD VEHICLE
-router.post("/", async (req, res) => {
+router.post("/", requireRole("admin"), async (req, res) => {
   try {
     const {
       registrationNumber,
@@ -113,7 +136,7 @@ router.post("/", async (req, res) => {
 });
 
 // UPDATE VEHICLE
-router.put("/:id", async (req, res) => {
+router.put("/:id", requireRole("admin"), async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({
@@ -123,6 +146,27 @@ router.put("/:id", async (req, res) => {
     }
 
     const updateData = { ...req.body };
+    const protectsAssignment =
+      Object.prototype.hasOwnProperty.call(updateData, "assignedDriver") ||
+      updateData.status !== undefined;
+    let updateFilter = { _id: req.params.id };
+
+    if (protectsAssignment) {
+      const currentVehicle = await Vehicle.findById(req.params.id);
+
+      if (!currentVehicle) {
+        return res.status(404).json({
+          success: false,
+          message: "Vehicle not found",
+        });
+      }
+
+      updateFilter = {
+        ...updateFilter,
+        status: currentVehicle.status,
+        assignedDriver: currentVehicle.assignedDriver || null,
+      };
+    }
 
     if (Object.prototype.hasOwnProperty.call(updateData, "assignedDriver")) {
       if (updateData.assignedDriver) {
@@ -150,6 +194,41 @@ router.put("/:id", async (req, res) => {
       }
     }
 
+    if (
+      updateData.assignedDriver ||
+      (updateData.status !== undefined &&
+        updateData.status !== updateFilter.status)
+    ) {
+      const activeDelivery = await Delivery.findOne({
+        vehicle: req.params.id,
+        status: { $in: ["Assigned", "Picked Up", "In Transit"] },
+      });
+
+      if (
+        activeDelivery &&
+        ((updateData.assignedDriver &&
+          String(activeDelivery.driver) !== String(updateData.assignedDriver)) ||
+          (updateData.status !== undefined &&
+            updateData.status !== updateFilter.status))
+      ) {
+        return res.status(409).json({
+          success: false,
+          message: "Vehicle assignment cannot conflict with an active delivery",
+        });
+      }
+    }
+
+    if (
+      updateData.status !== undefined &&
+      updateData.status !== updateFilter.status &&
+      updateFilter.status === "In Use"
+    ) {
+      return res.status(409).json({
+        success: false,
+        message: "Vehicle status is reserved by the delivery lifecycle",
+      });
+    }
+
     if (updateData.registrationNumber) {
       updateData.registrationNumber =
         updateData.registrationNumber.trim().toUpperCase();
@@ -159,8 +238,8 @@ router.put("/:id", async (req, res) => {
       updateData.vehicleName = updateData.vehicleName.trim();
     }
 
-    const vehicle = await Vehicle.findByIdAndUpdate(
-      req.params.id,
+    const vehicle = await Vehicle.findOneAndUpdate(
+      updateFilter,
       updateData,
       {
         returnDocument: "after",
@@ -169,9 +248,11 @@ router.put("/:id", async (req, res) => {
     ).populate("assignedDriver", "name email phone");
 
     if (!vehicle) {
-      return res.status(404).json({
+      return res.status(protectsAssignment ? 409 : 404).json({
         success: false,
-        message: "Vehicle not found",
+        message: protectsAssignment
+          ? "Vehicle assignment changed during the update; please try again"
+          : "Vehicle not found",
       });
     }
 
@@ -194,7 +275,7 @@ router.put("/:id", async (req, res) => {
 });
 
 // DELETE VEHICLE
-router.delete("/:id", async (req, res) => {
+router.delete("/:id", requireRole("admin"), async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({
@@ -213,8 +294,6 @@ router.delete("/:id", async (req, res) => {
     }
 
     // Do not delete a vehicle assigned to an active delivery
-    const Delivery = (await import("../models/Delivery.js")).default;
-
     const activeDelivery = await Delivery.findOne({
       vehicle: vehicle._id,
       status: { $in: ["Assigned", "Picked Up", "In Transit"] },
@@ -227,7 +306,17 @@ router.delete("/:id", async (req, res) => {
       });
     }
 
-    await Vehicle.findByIdAndDelete(req.params.id);
+    const deletedVehicle = await Vehicle.findOneAndDelete({
+      _id: req.params.id,
+      status: vehicle.status,
+    });
+
+    if (!deletedVehicle) {
+      return res.status(409).json({
+        success: false,
+        message: "Vehicle changed while being deleted; please try again",
+      });
+    }
 
     res.status(200).json({
       success: true,

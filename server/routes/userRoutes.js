@@ -4,6 +4,8 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import User from "../models/User.js";
 import authMiddleware from "../middleware/authMiddleware.js";
+import requireRole from "../middleware/requireRole.js";
+import loginRateLimiter from "../middleware/loginRateLimiter.js";
 
 const router = express.Router();
 
@@ -73,7 +75,7 @@ router.post("/register", async (req, res) => {
 });
 
 // LOGIN USER (PUBLIC)
-router.post("/login", async (req, res) => {
+router.post("/login", loginRateLimiter, async (req, res) => {
   try {
     const { email, password } = req.body;
 
@@ -139,8 +141,24 @@ router.post("/login", async (req, res) => {
   }
 });
 
+// GET CURRENT USER (PROTECTED)
+router.get("/me", authMiddleware, (req, res) => {
+  const { _id, name, email, phone, role } = req.user;
+
+  res.status(200).json({
+    success: true,
+    user: {
+      id: _id,
+      name,
+      email,
+      phone,
+      role,
+    },
+  });
+});
+
 // GET ALL DRIVERS (PROTECTED)
-router.get("/drivers", authMiddleware, async (req, res) => {
+router.get("/drivers", authMiddleware, requireRole("admin"), async (req, res) => {
   try {
     const drivers = await User.find({
       role: "driver",

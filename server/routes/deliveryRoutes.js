@@ -5,6 +5,7 @@ import Delivery from "../models/Delivery.js";
 import User from "../models/User.js";
 import Vehicle from "../models/Vehicle.js";
 import authMiddleware from "../middleware/authMiddleware.js";
+import requireRole from "../middleware/requireRole.js";
 
 const router = express.Router();
 
@@ -22,10 +23,77 @@ const ALLOWED_STATUSES = [
   "Cancelled",
 ];
 
+const DRIVER_STATUS_TRANSITIONS = {
+  Assigned: "Picked Up",
+  "Picked Up": "In Transit",
+  "In Transit": "Delivered",
+};
+
+const isNonEmptyString = (value) =>
+  typeof value === "string" && value.trim().length > 0;
+
+const getErrorStatus = (error) => {
+  if (error.code === 11000) return 409;
+  if (["CastError", "ValidationError"].includes(error.name)) return 400;
+  return 500;
+};
+
+export const getDriverDeliveryStatusAuthorization = (
+  delivery,
+  user,
+  status
+) => {
+  if (user.role !== "driver") {
+    return { allowed: true };
+  }
+
+  if (String(delivery.driver) !== String(user._id)) {
+    return {
+      allowed: false,
+      statusCode: 403,
+      message: "You can only update deliveries assigned to you.",
+    };
+  }
+
+  if (
+    status !== delivery.status &&
+    DRIVER_STATUS_TRANSITIONS[delivery.status] !== status
+  ) {
+    return {
+      allowed: false,
+      statusCode: 400,
+      message: "Delivery status must follow the assigned delivery progression.",
+    };
+  }
+
+  return { allowed: true };
+};
+
+export const isVehicleDriverAssignmentConsistent = (vehicle, driverId) =>
+  !vehicle.assignedDriver ||
+  String(vehicle.assignedDriver) === String(driverId);
+
+export const isVehicleAvailableForDelivery = (vehicleStatus, deliveryStatus) =>
+  vehicleStatus === "Available" ||
+  (vehicleStatus === "In Use" && ACTIVE_STATUSES.includes(deliveryStatus));
+
 // GET ALL DELIVERIES
 router.get("/", async (req, res) => {
   try {
-    const deliveries = await Delivery.find()
+    let filter;
+
+    if (req.user.role === "admin") {
+      filter = {};
+    } else if (req.user.role === "driver") {
+      filter = { driver: req.user._id };
+    } else {
+      return res.status(403).json({
+        success: false,
+        message: "You do not have permission to view deliveries.",
+      });
+    }
+
+    const deliveries = await Delivery.find(filter)
       .populate("driver", "name email phone")
       .populate("vehicle", "registrationNumber vehicleName vehicleType");
 
@@ -45,10 +113,21 @@ router.get("/", async (req, res) => {
 });
 
 // CREATE DELIVERY
-router.post("/", async (req, res) => {
+router.post("/", requireRole("admin"), async (req, res) => {
   let reservedVehicleId = null;
 
   try {
+    if (
+      !req.body ||
+      typeof req.body !== "object" ||
+      Array.isArray(req.body)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide valid delivery details",
+      });
+    }
+
     const {
       trackingNumber,
       customerName,
@@ -61,12 +140,15 @@ router.post("/", async (req, res) => {
     } = req.body;
 
     if (
-      !trackingNumber?.trim() ||
-      !customerName?.trim() ||
-      !customerPhone?.trim() ||
-      !pickupAddress?.trim() ||
-      !deliveryAddress?.trim() ||
-      !scheduledDate
+      ![
+        trackingNumber,
+        customerName,
+        customerPhone,
+        pickupAddress,
+        deliveryAddress,
+      ].every(isNonEmptyString) ||
+      !isNonEmptyString(scheduledDate) ||
+      Number.isNaN(new Date(scheduledDate).getTime())
     ) {
       return res.status(400).json({
         success: false,
@@ -74,7 +156,11 @@ router.post("/", async (req, res) => {
       });
     }
 
-    if (Boolean(driver) !== Boolean(vehicle)) {
+    const hasDriver = driver !== undefined && driver !== null && driver !== "";
+    const hasVehicle =
+      vehicle !== undefined && vehicle !== null && vehicle !== "";
+
+    if (hasDriver !== hasVehicle) {
       return res.status(400).json({
         success: false,
         message: "Please select both a driver and a vehicle",
@@ -83,8 +169,10 @@ router.post("/", async (req, res) => {
 
     let deliveryStatus = "Pending";
 
-    if (driver && vehicle) {
+    if (hasDriver && hasVehicle) {
       if (
+        typeof driver !== "string" ||
+        typeof vehicle !== "string" ||
         !mongoose.isValidObjectId(driver) ||
         !mongoose.isValidObjectId(vehicle)
       ) {
@@ -101,9 +189,25 @@ router.post("/", async (req, res) => {
       });
 
       if (!selectedDriver) {
-        return res.status(400).json({
+        return res.status(404).json({
           success: false,
           message: "Selected driver does not exist or is inactive",
+        });
+      }
+
+      const selectedVehicle = await Vehicle.findById(vehicle);
+
+      if (!selectedVehicle) {
+        return res.status(404).json({
+          success: false,
+          message: "Selected vehicle does not exist",
+        });
+      }
+
+      if (!isVehicleDriverAssignmentConsistent(selectedVehicle, driver)) {
+        return res.status(409).json({
+          success: false,
+          message: "Selected driver does not match the vehicle assignment",
         });
       }
 
@@ -111,6 +215,7 @@ router.post("/", async (req, res) => {
         {
           _id: vehicle,
           status: "Available",
+          assignedDriver: selectedVehicle.assignedDriver || null,
         },
         {
           $set: { status: "In Use" },
@@ -140,9 +245,9 @@ router.post("/", async (req, res) => {
         customerPhone: customerPhone.trim(),
         pickupAddress: pickupAddress.trim(),
         deliveryAddress: deliveryAddress.trim(),
-        scheduledDate,
-        driver: driver || null,
-        vehicle: vehicle || null,
+        scheduledDate: new Date(scheduledDate),
+        driver: hasDriver ? driver : null,
+        vehicle: hasVehicle ? vehicle : null,
         status: deliveryStatus,
       });
     } catch (error) {
@@ -168,7 +273,9 @@ router.post("/", async (req, res) => {
   } catch (error) {
     console.error("Create delivery error:", error.message);
 
-    res.status(error.code === 11000 ? 409 : 400).json({
+    const statusCode = getErrorStatus(error);
+
+    res.status(statusCode).json({
       success: false,
       message:
         error.code === 11000
@@ -183,6 +290,28 @@ router.patch("/:id/status", async (req, res) => {
   let newlyReservedVehicleId = null;
 
   try {
+    if (
+      !req.body ||
+      typeof req.body !== "object" ||
+      Array.isArray(req.body)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a delivery status",
+      });
+    }
+
+    const unexpectedFields = Object.keys(req.body).filter(
+      (field) => field !== "status"
+    );
+
+    if (unexpectedFields.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Only the delivery status can be updated through this endpoint",
+      });
+    }
+
     const { status } = req.body;
 
     if (!ALLOWED_STATUSES.includes(status)) {
@@ -206,6 +335,21 @@ router.patch("/:id/status", async (req, res) => {
         success: false,
         message: "Delivery not found",
       });
+    }
+
+    if (req.user.role === "driver") {
+      const authorization = getDriverDeliveryStatusAuthorization(
+        delivery,
+        req.user,
+        status
+      );
+
+      if (!authorization.allowed) {
+        return res.status(authorization.statusCode).json({
+          success: false,
+          message: authorization.message,
+        });
+      }
     }
 
     const willBeActive = ACTIVE_STATUSES.includes(status);
@@ -240,11 +384,36 @@ router.patch("/:id/status", async (req, res) => {
         });
       }
 
+      if (
+        !isVehicleDriverAssignmentConsistent(
+          selectedVehicle,
+          delivery.driver
+        )
+      ) {
+        return res.status(409).json({
+          success: false,
+          message: "Assigned driver does not match the vehicle assignment",
+        });
+      }
+
+      if (
+        !isVehicleAvailableForDelivery(
+          selectedVehicle.status,
+          delivery.status
+        )
+      ) {
+        return res.status(409).json({
+          success: false,
+          message: "Vehicle is not available for delivery",
+        });
+      }
+
       if (selectedVehicle.status === "Available") {
         const reservedVehicle = await Vehicle.findOneAndUpdate(
           {
             _id: delivery.vehicle,
             status: "Available",
+            assignedDriver: selectedVehicle.assignedDriver || null,
           },
           {
             $set: { status: "In Use" },
@@ -262,22 +431,22 @@ router.patch("/:id/status", async (req, res) => {
         }
 
         newlyReservedVehicleId = reservedVehicle._id;
-      } else if (selectedVehicle.status !== "In Use") {
-        return res.status(409).json({
-          success: false,
-          message: "Vehicle is not available for delivery",
-        });
       }
     }
 
-    delivery.status = status;
-
+    const deliveryUpdate = { status };
     if (status === "Delivered") {
-      delivery.deliveredAt = new Date();
+      deliveryUpdate.deliveredAt = new Date();
     }
 
+    let statusUpdated;
+
     try {
-      await delivery.save();
+      statusUpdated = await Delivery.findOneAndUpdate(
+        { _id: delivery._id, status: delivery.status },
+        { $set: deliveryUpdate },
+        { returnDocument: "after", runValidators: true }
+      );
     } catch (error) {
       if (newlyReservedVehicleId) {
         await Vehicle.updateOne(
@@ -287,6 +456,20 @@ router.patch("/:id/status", async (req, res) => {
       }
 
       throw error;
+    }
+
+    if (!statusUpdated) {
+      if (newlyReservedVehicleId) {
+        await Vehicle.updateOne(
+          { _id: newlyReservedVehicleId, status: "In Use" },
+          { $set: { status: "Available" } }
+        );
+      }
+
+      return res.status(409).json({
+        success: false,
+        message: "Delivery status changed during the update; please try again",
+      });
     }
 
     if (!willBeActive && delivery.vehicle) {
@@ -321,7 +504,7 @@ router.patch("/:id/status", async (req, res) => {
   } catch (error) {
     console.error("Update delivery error:", error.message);
 
-    res.status(500).json({
+    res.status(getErrorStatus(error)).json({
       success: false,
       message: "Failed to update delivery status",
     });

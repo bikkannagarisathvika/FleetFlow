@@ -37,6 +37,13 @@ const authMiddleware = async (req, res, next) => {
       });
     }
 
+    if (!["admin", "driver"].includes(user.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "User role is not authorized.",
+      });
+    }
+
     req.user = user;
 
     next();

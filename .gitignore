@@ -10,3 +10,10 @@ dist/
 server/removeAssignment.js
 server/syncVehicleStatus.js
 server/testmongo.js
+
+# Environment secrets
+server/.env
+
+# CodeZero local files.code0/
+
+.code0/
