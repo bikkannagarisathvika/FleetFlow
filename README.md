@@ -24,25 +24,25 @@ While developing this project, I worked on frontend development, backend APIs, d
 
 
 
-\- User registration and login.
+- User registration and login.
 
-\- Dashboard to view fleet information.
+- Dashboard to view fleet information.
 
-\- Add and manage vehicles.
+- Add and manage vehicles.
 
-\- Manage driver details.
+- Manage driver details.
 
-\- Create and update deliveries.
+- Create and update deliveries.
 
-\- Assign drivers and vehicles to deliveries.
+- Assign drivers and vehicles to deliveries.
 
-\- Update delivery status.
+- Update delivery status.
 
-\- View vehicle locations on an interactive map.
+- View vehicle locations on an interactive map.
 
-\- Receive vehicle location updates using Socket.IO.
+- Receive vehicle location updates using Socket.IO.
 
-\- Secure API access using JWT authentication.
+- Secure API access using JWT authentication.
 
 
 
@@ -50,49 +50,49 @@ While developing this project, I worked on frontend development, backend APIs, d
 
 
 
-\*\*Frontend\*\*
+**Frontend**
 
-\- React.js
+- React.js
 
-\- Vite
+- Vite
 
-\- Axios
+- Axios
 
-\- React Router
+- React Router
 
-\- React Leaflet
+- React Leaflet
 
-\- Socket.IO Client
+- Socket.IO Client
 
-\- Lucide React
-
-
-
-\*\*Backend\*\*
-
-\- Node.js
-
-\- Express.js
-
-\- MongoDB
-
-\- Mongoose
-
-\- JWT
-
-\- bcryptjs
-
-\- Socket.IO
+- Lucide React
 
 
 
-\*\*Tools\*\*
+**Backend**
 
-\- Visual Studio Code
+- Node.js
 
-\- Git and GitHub
+- Express.js
 
-\- Code0 VS Code Extension
+- MongoDB
+
+- Mongoose
+
+- JWT
+
+- bcryptjs
+
+- Socket.IO
+
+
+
+**Tools**
+
+- Visual Studio Code
+
+- Git and GitHub
+
+- Code0 VS Code Extension
 
 
 
@@ -104,11 +104,11 @@ FleetFlow has three main parts:
 
 
 
-1\. \*\*Frontend:\*\* Built with React.js. Users can log in and manage vehicles, drivers and deliveries through the dashboard.
+1\. **Frontend:** Built with React.js. Users can log in and manage vehicles, drivers and deliveries through the dashboard.
 
-2\. \*\*Backend:\*\* Built with Node.js and Express.js. It handles user requests and application operations through REST APIs.
+2\. **Backend:** Built with Node.js and Express.js. It handles user requests and application operations through REST APIs.
 
-3\. \*\*Database:\*\* MongoDB is used to store user, vehicle and delivery information.
+3\. **Database:** MongoDB is used to store user, vehicle and delivery information.
 
 
 
@@ -118,53 +118,23 @@ Socket.IO is used to send vehicle location updates in real time. Leaflet is used
 
 ## Project Structure
 
-
-
-```text
-
-Frigga/
-
-â”œâ”€â”€ client/
-
-â”‚   â””â”€â”€ src/
-
-â”‚       â”œâ”€â”€ App.jsx
-
-â”‚       â”œâ”€â”€ App.css
-
-â”‚       â”œâ”€â”€ Login.jsx
-
-â”‚       â”œâ”€â”€ index.css
-
-â”‚       â””â”€â”€ main.jsx
-
-â”‚
-
-â”œâ”€â”€ server/
-
-â”‚   â”œâ”€â”€ middleware/
-
-â”‚   â”œâ”€â”€ models/
-
-â”‚   â”œâ”€â”€ routes/
-
-â”‚   â”œâ”€â”€ .env.example
-
-â”‚   â”œâ”€â”€ package.json
-
-â”‚   â””â”€â”€ server.js
-
-â”‚
-
-â”œâ”€â”€ .gitignore
-
-â””â”€â”€ README.md
-
-```
-
-
-
-## Installation and Setup
+FleetFlow/
+├── client/
+│   └── src/
+│       ├── App.jsx
+│       ├── App.css
+│       ├── Login.jsx
+│       ├── index.css
+│       └── main.jsx
+├── server/
+│   ├── middleware/
+│   ├── models/
+│   ├── routes/
+│   ├── .env.example
+│   ├── package.json
+│   └── server.js
+├── .gitignore
+└── README.md
 
 
 
@@ -216,11 +186,11 @@ Use the following format:
 
 PORT=5000
 
-CLIENT\_URL=http://localhost:5173
+CLIENT_URL=http://localhost:5173
 
-MONGODB\_URI=your\_mongodb\_connection\_string
+MONGODB_URI=your_mongodb_connection_string
 
-JWT\_SECRET=your\_secret\_key
+JWT_SECRET=your_secret_key
 
 ```
 
@@ -284,23 +254,23 @@ I tested the main features of the application, including:
 
 
 
-\- User registration and login.
+- User registration and login.
 
-\- MongoDB connection.
+- MongoDB connection.
 
-\- Creating and viewing vehicles.
+- Creating and viewing vehicles.
 
-\- Creating and updating deliveries.
+- Creating and updating deliveries.
 
-\- Assigning drivers and vehicles.
+- Assigning drivers and vehicles.
 
-\- Checking protected API routes.
+- Checking protected API routes.
 
-\- Updating vehicle locations.
+- Updating vehicle locations.
 
-\- Displaying vehicle locations on the map.
+- Displaying vehicle locations on the map.
 
-\- Building the frontend for production.
+- Building the frontend for production.
 
 
 
@@ -326,13 +296,13 @@ I used the Code0 VS Code Extension during development to get assistance with cod
 
 I will document 3-5 actual development activities, including:
 
-\- What I asked Code0 to help with.
+- What I asked Code0 to help with.
 
-\- How I used its suggestions.
+- How I used its suggestions.
 
-\- What I checked and tested myself.
+- What I checked and tested myself.
 
-\- What the final result was.
+- What the final result was.
 
 
 
@@ -340,13 +310,13 @@ I will document 3-5 actual development activities, including:
 
 
 
-\- Vehicle coordinates can currently be entered manually for testing. Actual GPS device integration is not implemented.
+- Vehicle coordinates can currently be entered manually for testing. Actual GPS device integration is not implemented.
 
-\- Driver-specific access permissions can be improved.
+- Driver-specific access permissions can be improved.
 
-\- Route optimization can be added in the future.
+- Route optimization can be added in the future.
 
-\- More notification and reporting features can be included.
+- More notification and reporting features can be included.
 
 
 
@@ -355,6 +325,7 @@ I will document 3-5 actual development activities, including:
 
 
 Developed as a MERN stack project for the Software Developer Intern practical assessment at Frigga Cloud Labs.
+
 
 
 
