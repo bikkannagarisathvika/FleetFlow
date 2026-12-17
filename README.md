@@ -1,331 +1,220 @@
-﻿
-
-# FleetFlow - Fleet and Delivery Management System
-
-
+﻿# FleetFlow – Fleet and Delivery Management System
 
 ## About the Project
 
+FleetFlow is a web application developed using the MERN stack to simplify vehicle, driver, and delivery management.
 
+The application provides a centralized dashboard to monitor fleet activities, manage vehicles and drivers, create deliveries, assign resources, and track vehicle locations through an interactive map.
 
-FleetFlow is a web application developed using the MERN stack. I built this project to make vehicle and delivery management easier.
-
-
-
-The application allows users to manage vehicles, drivers and deliveries from one dashboard. It also provides a live tracking feature where vehicle locations can be viewed on a map.
-
-
-
-While developing this project, I worked on frontend development, backend APIs, database connectivity and real-time communication.
-
-
+It also uses real-time communication to receive and display vehicle location updates.
 
 ## Features
 
-
-
-- User registration and login.
-
-- Dashboard to view fleet information.
-
-- Add and manage vehicles.
-
+- User registration and login with JWT authentication.
+- Dashboard to monitor fleet activities.
+- Add, view, update, and manage vehicles.
 - Manage driver details.
-
 - Create and update deliveries.
-
 - Assign drivers and vehicles to deliveries.
-
 - Update delivery status.
-
-- View vehicle locations on an interactive map.
-
-- Receive vehicle location updates using Socket.IO.
-
-- Secure API access using JWT authentication.
-
-
+- Live vehicle location tracking using Socket.IO.
+- Interactive maps using Leaflet and OpenStreetMap.
+- MongoDB database integration.
+- Protected backend API routes.
+- REST API validation and error handling.
 
 ## Technologies Used
 
-
-
 **Frontend**
-
 - React.js
-
-- Vite
-
+- JavaScript
+- HTML5
+- CSS3
 - Axios
-
-- React Router
-
 - React Leaflet
-
-- Socket.IO Client
-
-- Lucide React
-
-
+- Leaflet
 
 **Backend**
-
 - Node.js
-
 - Express.js
+- Socket.IO
+- JSON Web Token (JWT)
+- bcryptjs
+- express-validator
 
+**Database**
 - MongoDB
-
 - Mongoose
 
-- JWT
-
-- bcryptjs
-
-- Socket.IO
-
-
-
-**Tools**
-
+**Development Tools**
 - Visual Studio Code
-
-- Git and GitHub
-
-- Code0 VS Code Extension
-
-
+- Git
+- GitHub
+- Postman
 
 ## How the Application Works
 
-
-
-FleetFlow has three main parts:
-
-
-
-1\. **Frontend:** Built with React.js. Users can log in and manage vehicles, drivers and deliveries through the dashboard.
-
-2\. **Backend:** Built with Node.js and Express.js. It handles user requests and application operations through REST APIs.
-
-3\. **Database:** MongoDB is used to store user, vehicle and delivery information.
-
-
-
-Socket.IO is used to send vehicle location updates in real time. Leaflet is used to display vehicle locations on the map.
-
-
+1. Users register or log in to the application.
+2. The dashboard displays fleet information.
+3. Users can add and manage vehicles and drivers.
+4. Deliveries can be created and assigned to available drivers and vehicles.
+5. Delivery statuses can be updated as the delivery progresses.
+6. Vehicle location updates are received through Socket.IO.
+7. The latest vehicle locations are displayed on an interactive map.
 
 ## Project Structure
 
-FleetFlow/
-├── client/
-│   └── src/
-│       ├── App.jsx
-│       ├── App.css
-│       ├── Login.jsx
-│       ├── index.css
-│       └── main.jsx
-├── server/
-│   ├── middleware/
-│   ├── models/
-│   ├── routes/
-│   ├── .env.example
-│   ├── package.json
-│   └── server.js
-├── .gitignore
-└── README.md
+The FleetFlow application is organized into two main directories.
 
+**1. Client (Frontend)**
+- `client/src/` – React application source code.
+- `App.jsx` – Main application component.
+- `App.css` – Application styling.
+- `Login.jsx` – Login and registration interface.
+- `index.css` – Global styles.
+- `main.jsx` – React application entry point.
+- `package.json` – Frontend dependencies and scripts.
 
+**2. Server (Backend)**
+- `server/middleware/` – Authentication middleware.
+- `server/models/` – MongoDB data models.
+- `server/routes/` – REST API routes.
+- `server.js` – Express server and Socket.IO configuration.
+- `.env.example` – Example environment configuration.
+- `package.json` – Backend dependencies and scripts.
 
-### 1. Clone the repository
+**3. Root Files**
+- `.gitignore` – Excludes sensitive and unnecessary files from Git.
+- `README.md` – Project documentation.
+- `screenshots/` – Application screenshots.
 
+## Installation and Setup
 
+### Prerequisites
 
-Open a terminal and run:
+- Node.js and npm
+- MongoDB database
+- Git
 
-
+### 1. Clone the Repository
 
 ```bash
-
 git clone https://github.com/bikkannagarisathvika/FleetFlow.git
-
 cd FleetFlow
-
 ```
 
-
-
-### 2. Install backend dependencies
-
-
+### 2. Install Frontend Dependencies
 
 ```bash
-
-cd server
-
+cd client
 npm install
-
 ```
 
+### 3. Install Backend Dependencies
 
+Open another terminal:
 
-### 3. Set up environment variables
+```bash
+cd FleetFlow/server
+npm install
+```
 
+### 4. Configure Environment Variables
 
+Create a `.env` file inside the `server` directory.
 
-Create a `.env` file inside the server folder and add your MongoDB connection string and JWT secret.
-
-
-
-Use the following format:
-
-
+Add the following configuration with your own values:
 
 ```env
-
 PORT=5000
-
 CLIENT_URL=http://localhost:5173
-
 MONGODB_URI=your_mongodb_connection_string
-
-JWT_SECRET=your_secret_key
-
+JWT_SECRET=your_long_random_secret
 ```
 
+Do not upload your actual `.env` file or credentials to GitHub.
 
+### 5. Start the Backend
 
-### 4. Run the backend
-
-
+From the `server` directory:
 
 ```bash
-
 npm run dev
-
 ```
 
+The backend server runs at:
 
+`http://localhost:5000`
 
-The backend will run at `http://localhost:5000`.
+### 6. Start the Frontend
 
-
-
-### 5. Install frontend dependencies
-
-
-
-Open another terminal and run:
-
-
+From the `client` directory, open another terminal:
 
 ```bash
-
-cd client
-
-npm install
-
-```
-
-
-
-### 6. Run the frontend
-
-
-
-```bash
-
 npm run dev
-
 ```
 
+Open the application at:
 
-
-Open `http://localhost:5173` in your browser to use the application.
-
-
+`http://localhost:5173`
 
 ## Testing
 
-
-
-I tested the main features of the application, including:
-
-
+The following application workflows were tested during development:
 
 - User registration and login.
+- JWT authentication and protected API access.
+- Vehicle creation and management.
+- Driver creation and assignment.
+- Delivery creation and status updates.
+- MongoDB connectivity and data storage.
+- Socket.IO vehicle location updates.
+- Vehicle location display on the map.
+- Frontend production build.
 
-- MongoDB connection.
-
-- Creating and viewing vehicles.
-
-- Creating and updating deliveries.
-
-- Assigning drivers and vehicles.
-
-- Checking protected API routes.
-
-- Updating vehicle locations.
-
-- Displaying vehicle locations on the map.
-
-- Building the frontend for production.
-
-
+**Note:** The GPS coordinates used during manual testing are simulated test coordinates, not actual vehicle GPS data.
 
 ## Screenshots and Demo
 
+### Dashboard
 
+![FleetFlow Dashboard](screenshots/dashboard.png)
 
-Screenshots of the dashboard, vehicle management, delivery management and live tracking pages will be included here.
+### Vehicle Management
 
+![Vehicle Management](screenshots/vehicles.png)
 
+### Driver Management
 
-Demo video: To be added.
+![Driver Management](screenshots/drivers.png)
 
+### Delivery Management
 
+![Delivery Management](screenshots/deliveries.png)
 
-## Code0 - AI Development Tool
+### Live Vehicle Tracking
 
+![Live Vehicle Tracking](screenshots/live-tracking.png)
 
+## Code0 – AI Development Tool
 
-I used the Code0 VS Code Extension during development to get assistance with coding and understanding different parts of the application.
+Code0 VS Code Extension was considered as an AI-assisted development tool during the project.
 
+The following section should document actual Code0 activities performed during development:
 
+- Development activity 1: Describe the actual task assisted by Code0.
+- Development activity 2: Describe the suggestion or code generated by Code0.
+- Development activity 3: Explain what you independently tested and verified.
 
-I will document 3-5 actual development activities, including:
-
-- What I asked Code0 to help with.
-
-- How I used its suggestions.
-
-- What I checked and tested myself.
-
-- What the final result was.
-
-
+AI-generated suggestions were reviewed and tested before being used in the application.
 
 ## Limitations and Future Improvements
 
-
-
-- Vehicle coordinates can currently be entered manually for testing. Actual GPS device integration is not implemented.
-
-- Driver-specific access permissions can be improved.
-
-- Route optimization can be added in the future.
-
-- More notification and reporting features can be included.
-
-
-
-## Author
-
-
-
-Developed as a MERN stack project for the Software Developer Intern practical assessment at Frigga Cloud Labs.
-
+- Integrate real GPS hardware for continuous vehicle tracking.
+- Add role-based access for administrators and drivers.
+- Improve notification and alert functionality.
+- Add advanced fleet analytics and reporting.
+- Deploy the application to a cloud platform.
 
 
 
